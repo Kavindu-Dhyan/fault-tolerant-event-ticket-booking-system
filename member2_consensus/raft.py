@@ -65,3 +65,50 @@ class Raft:
         if self.role != "follower":
             self.print_log(f"stepping down to follower in term {self.term}")
         self.role = "follower"
+
+        
+    # ---------------- Part 2: election (candidate side) ----------------
+    def start_election(self):
+        with self.lock:
+            if self.role == "leader":
+                return
+            self.role = "candidate"
+            self.term += 1
+            self.voted_for = NODE_ID
+            self.leader_id = None
+            self.save()
+            my_term = self.term
+            request = {"term": my_term, "candidate": NODE_ID,
+                       "last_index": self.last_index(),
+                       "last_term": self.term_at(self.last_index()),
+                       "lamport": self.clock.tick()}
+        self.print_log(f"CANDIDATE in term {my_term}, asking for votes")
+
+        # ask all peers at the same time
+        with ThreadPoolExecutor(max(1, len(PEERS))) as pool:
+            replies = list(pool.map(lambda peer: self.network.post(peer, "/vote", dict(request)), PEERS))
+
+        votes = 1                            # we vote for ourselves
+        with self.lock:
+            for reply in replies:
+                if reply is None:
+                    continue
+                self.clock.update(reply["lamport"])
+                if reply["term"] > self.term:
+                    self.become_follower(reply["term"])
+                    return
+                if reply["vote_granted"]:
+                    votes += 1
+            if self.role == "candidate" and self.term == my_term and votes >= MAJORITY:
+                self.become_leader(votes)
+            elif self.role == "candidate":
+                self.print_log(f"election failed with {votes} votes, will try again")
+
+    def become_leader(self, votes):
+        self.role = "leader"
+        self.leader_id = NODE_ID
+        self.print_log(f"*** became LEADER of term {self.term} with {votes} votes ***")
+        # An empty "noop" entry lets the new leader commit entries left by older leaders.
+        self.log.append({"term": self.term, "type": "noop", "lamport": self.clock.tick()})
+        self.save()
+        self.replication.start_as_leader()
