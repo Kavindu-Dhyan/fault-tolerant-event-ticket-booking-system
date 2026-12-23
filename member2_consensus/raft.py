@@ -112,3 +112,24 @@ class Raft:
         self.log.append({"term": self.term, "type": "noop", "lamport": self.clock.tick()})
         self.save()
         self.replication.start_as_leader()
+
+        
+    # ---------------- Part 3: voting (follower side) ----------------
+    def handle_vote(self, req):
+        with self.lock:
+            self.clock.update(req["lamport"])
+            if req["term"] > self.term:
+                self.become_follower(req["term"])
+
+            my_last = self.last_index()
+            candidate_up_to_date = (req["last_term"] > self.term_at(my_last) or
+                                    (req["last_term"] == self.term_at(my_last) and req["last_index"] >= my_last))
+            not_voted_yet = self.voted_for in (None, req["candidate"])
+            grant = req["term"] == self.term and not_voted_yet and candidate_up_to_date
+
+            if grant:
+                self.voted_for = req["candidate"]
+                self.save()
+                self.detector.reset_timer()
+                self.print_log(f"voted for {req['candidate']} in term {self.term}")
+            return {"term": self.term, "vote_granted": grant, "lamport": self.clock.tick()}
