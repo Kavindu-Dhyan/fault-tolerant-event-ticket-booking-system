@@ -41,8 +41,10 @@ class BookingSystem:
         elif op == "cancel" and self.seats[seat] == customer:
             self.seats[seat] = None
             status = "ok"
-        else:
+        elif op == "cancel":
             status = "rejected: not your booking"
+        else:
+            status = "rejected: invalid operation"
 
         self.results[request_id] = {"status": status, "seat": seat, "index": index,
                                     "lamport": entry["lamport"]}
