@@ -133,3 +133,43 @@ class Raft:
                 self.detector.reset_timer()
                 self.print_log(f"voted for {req['candidate']} in term {self.term}")
             return {"term": self.term, "vote_granted": grant, "lamport": self.clock.tick()}
+
+        
+    # ---------------- Part 4: receiving log entries / heartbeats (follower side) ----------------
+    def handle_append(self, req):
+        with self.lock:
+            self.clock.update(req["lamport"])
+            if req["term"] < self.term:          # message from an old leader -> reject
+                return {"term": self.term, "success": False, "lamport": self.clock.tick()}
+            if req["term"] > self.term or self.role != "follower":
+                self.become_follower(req["term"])
+            if self.leader_id != req["leader"]:
+                self.print_log(f"following leader {req['leader']}")
+            self.leader_id = req["leader"]
+            self.detector.heard_from_leader()
+
+            # Our log must contain the entry just before the new ones, with the same term.
+            prev = req["prev_index"]
+            if prev > self.last_index() or self.term_at(prev) != req["prev_term"]:
+                # ask the leader to start from an earlier point
+                hint = min(prev, self.last_index() + 1)
+                return {"term": self.term, "success": False, "hint": max(1, hint),
+                        "lamport": self.clock.tick()}
+
+            # Add the new entries. If an old uncommitted entry is in the way, remove it.
+            index = prev
+            for entry in req["entries"]:
+                index += 1
+                if index <= self.last_index() and self.term_at(index) != entry["term"]:
+                    self.print_log(f"removing conflicting entries from index {index}")
+                    del self.log[index - 1:]
+                if index > self.last_index():
+                    self.log.append(entry)
+            if req["entries"]:
+                self.save()
+
+            if req["leader_commit"] > self.commit_index:
+                self.commit_index = min(req["leader_commit"], index)
+                self.apply_committed()
+            return {"term": self.term, "success": True, "match_index": index,
+                    "lamport": self.clock.tick()}
