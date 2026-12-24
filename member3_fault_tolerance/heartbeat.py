@@ -50,3 +50,28 @@ class FailureDetector:
 
     def can_reach_majority(self):
         return len(self.alive_peers()) + 1 > CLUSTER_SIZE // 2
+
+    # ---------------- Part 3: background checking loop ----------------
+    def run(self):
+        while True:
+            time.sleep(0.05)
+            if self.raft.role == "leader":
+                for peer in PEERS:
+                    if peer not in self.suspected and peer not in self.alive_peers():
+                        self.suspected.add(peer)
+                        self.log(f"peer {peer} SUSPECTED failed (no answer for {SUSPECT_AFTER}s)")
+            else:
+                silence = time.monotonic() - self.last_heard
+                # never start a second election while the previous one is still running
+                if silence > self.timeout and not self.election_running:
+                    self.log(f"no heartbeat from leader for {silence:.2f}s -> start election")
+                    self.reset_timer()
+                    self.election_running = True
+                    threading.Thread(target=self.run_election, daemon=True).start()
+
+    def run_election(self):
+        try:
+            self.raft.start_election()
+        finally:
+            self.election_running = False
+            self.reset_timer()            # wait a new random time before any retry
