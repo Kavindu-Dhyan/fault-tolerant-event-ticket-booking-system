@@ -36,3 +36,17 @@ class FailureDetector:
 
     def heard_from_leader(self):
         self.last_heard = time.monotonic()
+
+    # ---------------- Part 2: leader side ----------------
+    def peer_answered(self, peer):
+        self.last_ack[peer] = time.monotonic()
+        if peer in self.suspected:
+            self.suspected.discard(peer)
+            self.log(f"peer {peer} is alive")
+
+    def alive_peers(self):
+        now = time.monotonic()
+        return [p for p in PEERS if now - self.last_ack[p] < SUSPECT_AFTER]
+
+    def can_reach_majority(self):
+        return len(self.alive_peers()) + 1 > CLUSTER_SIZE // 2
