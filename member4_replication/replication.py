@@ -89,4 +89,38 @@ class Replication:
             with self.raft.lock:
                 self.sending.discard(peer)
 
-    
+
+    # ---------------- Part 2: handling a booking from a client ----------------
+    def submit(self, request):
+        with self.raft.lock:
+            if self.raft.role != "leader":
+                return {"ok": False, "error": "not_leader", "leader": self.raft.leader_id}
+            if not self.detector.can_reach_majority():
+                return {"ok": False, "error": "no_majority (this node may be partitioned)"}
+
+            request_id = request["request_id"]
+            if request_id in self.bookings.results:
+                return {"ok": True, "duplicate": True, **self.bookings.results[request_id]}
+
+            entry = dict(request, term=self.raft.term, leader=NODE_ID,
+                         lamport=self.clock.tick(),
+                         raw_time=self.clock.physical(), synced_time=self.clock.synced())
+            self.raft.log.append(entry)
+            self.raft.save()
+            index = self.raft.last_index()
+            term = self.raft.term
+
+        self.send_to_all()
+
+        # Wait until the entry is committed and applied
+        deadline = time.monotonic() + WRITE_TIMEOUT
+        while time.monotonic() < deadline:
+            with self.raft.lock:
+                if self.raft.last_applied >= index:
+                    return {"ok": True, **self.bookings.results[request_id]}
+                if self.raft.term != term or not self.detector.can_reach_majority():
+                    return {"ok": False, "error": "lost leadership, please retry"}
+            time.sleep(0.01)
+
+        return {"ok": False, "error": "timeout, please retry"}
+ 
