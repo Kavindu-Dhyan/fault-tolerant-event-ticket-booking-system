@@ -15,9 +15,18 @@ Client structure and node communication:
   - Returns the leader's URL when found.
   - Retries leader discovery when no leader is available.
   - Returns None if no leader is found after all retries.
+
+  CSV request logging:
+  - Records client requests in a CSV file.
+  - Stores timestamps, operation types, node URLs and results.
+  - Automatically creates the CSV file and header when needed.
+  - Appends new request records without deleting previous records.
 """
 import requests
 import time
+import csv
+import os
+from datetime import datetime
 
 class BookingClient:
     def __init__(self, nodes):
@@ -63,3 +72,25 @@ class BookingClient:
             time.sleep(delay)
 
         return None
+
+    def log_request(self, operation, node, result):
+        log_file = "client_requests.csv"
+        file_exists = os.path.isfile(log_file)
+
+        with open(log_file, "a", newline="") as file:
+            writer = csv.writer(file)
+
+            if not file_exists:
+                writer.writerow([
+                    "timestamp",
+                    "operation",
+                    "node",
+                    "result"
+                ])
+
+            writer.writerow([
+                datetime.now().isoformat(),
+                operation,
+                node,
+                result
+            ])
