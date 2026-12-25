@@ -21,6 +21,14 @@ Client structure and node communication:
   - Stores timestamps, operation types, node URLs and results.
   - Automatically creates the CSV file and header when needed.
   - Appends new request records without deleting previous records.
+
+  Booking and cancellation:
+  - Implements the book() method to send booking requests to the leader.
+  - Implements the cancel() method to send cancellation requests.
+  - Uses the /book and /cancel HTTP POST endpoints.
+  - Automatically discovers the leader before sending requests.
+  - Logs booking and cancellation results in the CSV file.
+  - Handles missing leaders and request failures safely.
 """
 import requests
 import time
@@ -94,3 +102,53 @@ class BookingClient:
                 node,
                 result
             ])
+
+    def book(self, seat):
+        leader = self.find_leader_with_retries()
+
+        if leader is None:
+            self.log_request("BOOK", "None", "NO_LEADER")
+            return None
+
+        try:
+            response = requests.post(
+                f"{leader}/book",
+                json={"seat": seat},
+                timeout=3
+            )
+
+            response.raise_for_status()
+            result = response.json()
+
+            self.log_request("BOOK", leader, result)
+            return result
+
+        except requests.RequestException as error:
+            self.log_request("BOOK", leader, "FAILED")
+            print(f"Booking request failed: {error}")
+            return None
+
+    def cancel(self, seat):
+        leader = self.find_leader_with_retries()
+
+        if leader is None:
+            self.log_request("CANCEL", "None", "NO_LEADER")
+            return None
+
+        try:
+            response = requests.post(
+                f"{leader}/cancel",
+                json={"seat": seat},
+                timeout=3
+            )
+
+            response.raise_for_status()
+            result = response.json()
+
+            self.log_request("CANCEL", leader, result)
+            return result
+
+        except requests.RequestException as error:
+            self.log_request("CANCEL", leader, "FAILED")
+            print(f"Cancellation request failed: {error}")
+            return None
