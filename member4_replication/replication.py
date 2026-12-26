@@ -124,3 +124,16 @@ class Replication:
 
         return {"ok": False, "error": "timeout, please retry"}
  
+ 
+    # ---------------- Part 3: strong reads ----------------
+    def read_seats(self):
+        with self.raft.lock:
+            if self.raft.role != "leader":
+                return {"ok": False, "error": "not_leader", "leader": self.raft.leader_id}
+            if not self.detector.can_reach_majority():
+                return {"ok": False, "error": "no_majority (this node may be partitioned)"}
+            if self.raft.term_at(self.raft.commit_index) != self.raft.term:
+                return {"ok": False, "error": "new leader not ready yet, please retry"}
+            free = self.bookings.free_seats()
+            return {"ok": True, "free_count": len(free), "free": free,
+                    "booked": {s: c for s, c in self.bookings.seats.items() if c}}
