@@ -53,3 +53,46 @@ def from_blocked_node():
     """During a partition we ignore messages from nodes on the other side."""
     sender = request.args.get("sender") or (request.get_json(silent=True) or {}).get("sender")
     return sender in network.blocked
+
+
+
+# ================= Raft messages between nodes (Member 2) =================
+@app.post("/vote")
+def vote():
+    if from_blocked_node():
+        return jsonify(error="partitioned"), 503
+    return jsonify(raft.handle_vote(request.json))
+
+
+@app.post("/append")
+def append():
+    if from_blocked_node():
+        return jsonify(error="partitioned"), 503
+    return jsonify(raft.handle_append(request.json))
+
+
+# ================= Status for the dashboard and tests =================
+@app.get("/status")
+def status():
+    with raft.lock:
+        return jsonify(
+            node=NODE_ID, event=EVENT_NAME, role=raft.role, term=raft.term, leader=raft.leader_id,
+            log_length=raft.last_index(), commit_index=raft.commit_index,
+            last_applied=raft.last_applied, lamport=clock.lamport,
+            clock_skew=clock.skew, clock_sync=clock.sync_on, sync_rounds=clock.sync_rounds,
+            clock_error=round(clock.synced() - time.time(), 3),
+            seats_sold=len(bookings.seats) - len(bookings.free_seats()),
+            duplicates_ignored=bookings.duplicates_ignored,
+            alive_peers=detector.alive_peers() if raft.role == "leader" else None,
+            blocked=sorted(network.blocked), delay_ms=network.delay_ms, drop_rate=network.drop_rate)
+
+
+# ===== Members 1, 3 and 4 paste their sections ABOVE this line =====
+
+
+# ================= start everything =================
+if __name__ == "__main__":
+    log(f"starting on port {PORT}, peers: {', '.join(PEERS)}")
+    for task in background_tasks:
+        threading.Thread(target=task, daemon=True).start()
+    app.run(host="0.0.0.0", port=PORT, threaded=True)
