@@ -53,3 +53,39 @@ def from_blocked_node():
     """During a partition we ignore messages from nodes on the other side."""
     sender = request.args.get("sender") or (request.get_json(silent=True) or {}).get("sender")
     return sender in network.blocked
+
+
+# ===== MEMBER 4 SECTION START: client API =====
+@app.post("/book")
+def book():
+    return handle_client_request("book")
+
+
+@app.post("/cancel")
+def cancel():
+    return handle_client_request("cancel")
+
+
+def handle_client_request(op):
+    body = request.json
+    entry = {"type": "booking", "op": op, "request_id": body["request_id"],
+             "seat": body["seat"], "customer": body["customer"]}
+    result = replication.submit(entry)
+    return jsonify(result), (200 if result["ok"] else 503)
+
+
+@app.get("/seats")
+def seats():
+    if request.args.get("stale"):
+        free = bookings.free_seats()
+        return jsonify(ok=True, stale=True, free_count=len(free), free=free,
+                       booked={s: c for s, c in bookings.seats.items() if c})
+    result = replication.read_seats()
+    return jsonify(result), (200 if result["ok"] else 503)
+
+
+@app.get("/history")
+def history():
+    with raft.lock:
+        return jsonify(bookings.history)
+# ===== MEMBER 4 SECTION END =====
