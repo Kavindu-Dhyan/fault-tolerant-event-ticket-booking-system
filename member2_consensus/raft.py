@@ -173,3 +173,21 @@ class Raft:
                 self.apply_committed()
             return {"term": self.term, "success": True, "match_index": index,
                     "lamport": self.clock.tick()}
+
+                    
+    # ---------------- Part 5: commit rule (leader side) ----------------
+    def update_commit_index(self, match_index):
+        """Commit the newest entry that a majority of nodes have stored."""
+        for n in range(self.last_index(), self.commit_index, -1):
+            if self.term_at(n) != self.term:     # Raft rule: count only entries of our own term
+                break
+            copies = 1 + sum(1 for peer in PEERS if match_index[peer] >= n)
+            if copies >= MAJORITY:
+                self.commit_index = n
+                self.apply_committed()
+                break
+
+    def apply_committed(self):
+        while self.last_applied < self.commit_index:
+            self.last_applied += 1
+            self.bookings.apply(self.last_applied, self.log[self.last_applied - 1])

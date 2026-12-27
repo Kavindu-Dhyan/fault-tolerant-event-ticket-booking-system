@@ -1,0 +1,55 @@
+"""
+One node of the ticket booking cluster.
+
+This file connects the four members' parts together and offers the REST API:
+    member1_time/clock.py                   Lamport clock + Berkeley clock sync
+    member2_consensus/raft.py               leader election + agreement (commit)
+    member3_fault_tolerance/heartbeat.py    failure detection
+    member3_fault_tolerance/storage.py      saving state to disk (recovery)
+    member4_replication/replication.py      copying bookings to followers, strong reads
+    member4_replication/booking.py          the seat map (same on every node)
+    common/network.py                       messages between nodes + network faults
+
+Run with:  python node.py     (settings come from environment variables, see common/config.py)
+"""
+import logging
+import threading
+import time
+
+from flask import Flask, jsonify, request
+
+from common.config import CLOCK_SYNC_INTERVAL, DATA_DIR, EVENT_NAME, NODE_ID, PEERS, PORT
+from common.network import Network
+from member1_time.clock import Clock
+from member2_consensus.raft import Raft
+from member3_fault_tolerance.heartbeat import FailureDetector
+from member3_fault_tolerance.storage import Storage
+from member4_replication.booking import BookingSystem
+from member4_replication.replication import Replication
+
+
+def log(message):
+    """Print one log line: time, node, term, role, message."""
+    state = f"t{raft.term} {raft.role}" if "raft" in globals() else "starting"
+    print(f"{time.strftime('%H:%M:%S')} [{NODE_ID} {state}] {message}", flush=True)
+
+
+# ---------------- create the parts and connect them ----------------
+network = Network()
+clock = Clock()
+bookings = BookingSystem()
+detector = FailureDetector(log)
+raft = Raft(network, clock, Storage(DATA_DIR, NODE_ID), detector, bookings, log)
+replication = Replication(raft, network, clock, detector, bookings)
+detector.raft = raft
+raft.replication = replication
+
+app = Flask(__name__)
+logging.getLogger("werkzeug").setLevel(logging.ERROR)     # hide Flask's request logs
+background_tasks = [detector.run, replication.heartbeat_loop]   # started in __main__
+
+
+def from_blocked_node():
+    """During a partition we ignore messages from nodes on the other side."""
+    sender = request.args.get("sender") or (request.get_json(silent=True) or {}).get("sender")
+    return sender in network.blocked
