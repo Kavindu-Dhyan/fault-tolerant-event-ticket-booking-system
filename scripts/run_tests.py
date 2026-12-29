@@ -126,6 +126,49 @@ def all_same(nodes):
     return all(c == copies[0] for c in copies)
 
 
+# ===== MEMBER 2 SECTION START: test 2 (consensus under partition) =====
+def test2():
+    say("\n## Test 2: partition into majority and minority, then heal")
+    leader = find_leader()
+    others = [n for n in NODES if n != leader]
+    minority, majority = [leader, others[0]], others[1:]
+    term = get_status(leader)["term"]
+    load = Load("t2").start()
+    time.sleep(3)
+    cut_time = time.time()
+    partition(minority, majority)
+    new_leader, took = wait_for_new_leader(minority, term + 1)
+    time.sleep(5)
+    old_read = requests.get(NODES[leader] + "/seats", timeout=3).json()
+    old_copy = requests.get(NODES[leader] + "/seats", params={"stale": 1}, timeout=3).json()
+    new_copy = requests.get(NODES[new_leader] + "/seats", timeout=3).json()
+    minority_ok = sum(1 for r in load.results if r[1] and r[0] > cut_time + 0.5 and r[3] in minority)
+    heal()
+    start = time.time()
+    while time.time() - start < 20:
+        st = [get_status(n) for n in NODES]
+        if all(st) and len({s["last_applied"] for s in st}) == 1:
+            break
+        time.sleep(0.05)
+    synced = time.time() - start
+    load.stop()
+    time.sleep(1)
+    confirmed, lost, dup, twice = check(load, new_leader)
+    say(f"- minority {minority} (has the old leader), majority {majority}")
+    say(f"- majority elected new leader {new_leader} after **{took:.2f} s**")
+    say(f"- requests confirmed by the minority side during the partition: **{minority_ok}**")
+    say(f"- normal read on old leader: `{old_read.get('error')}`; its own (stale) copy shows "
+        f"{old_copy['free_count']} free seats, the real number is {new_copy.get('free_count')}")
+    say(f"- longest time clients saw no successful request: {load.longest_gap(cut_time - 1):.2f} s")
+    say(f"- after healing, all 5 nodes were in sync after **{synced:.2f} s**; "
+        f"old leader is now {get_status(leader)['role']}")
+    say(f"- confirmed: {confirmed}, lost: **{lost}**, applied twice: **{dup}**, seats sold twice: **{twice}**, "
+        f"all 5 histories identical: **{all_same(list(NODES))}**")
+
+
+TESTS["2"] = test2
+# ===== MEMBER 2 SECTION END =====
+
 # ===== new test sections are pasted ABOVE this line =====
 
 
