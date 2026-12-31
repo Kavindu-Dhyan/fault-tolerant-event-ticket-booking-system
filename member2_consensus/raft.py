@@ -1,5 +1,4 @@
 """
-
 Every node is a "follower", "candidate" or "leader". Time is split into numbered terms.
 
 Election:
@@ -65,8 +64,7 @@ class Raft:
         if self.role != "follower":
             self.print_log(f"stepping down to follower in term {self.term}")
         self.role = "follower"
-
-        
+   
     # ---------------- Part 2: election (candidate side) ----------------
     def start_election(self):
         with self.lock:
@@ -112,7 +110,6 @@ class Raft:
         self.log.append({"term": self.term, "type": "noop", "lamport": self.clock.tick()})
         self.save()
         self.replication.start_as_leader()
-
         
     # ---------------- Part 3: voting (follower side) ----------------
     def handle_vote(self, req):
@@ -133,7 +130,6 @@ class Raft:
                 self.detector.reset_timer()
                 self.print_log(f"voted for {req['candidate']} in term {self.term}")
             return {"term": self.term, "vote_granted": grant, "lamport": self.clock.tick()}
-
         
     # ---------------- Part 4: receiving log entries / heartbeats (follower side) ----------------
     def handle_append(self, req):
@@ -173,7 +169,6 @@ class Raft:
                 self.apply_committed()
             return {"term": self.term, "success": True, "match_index": index,
                     "lamport": self.clock.tick()}
-
                     
     # ---------------- Part 5: commit rule (leader side) ----------------
     def update_commit_index(self, match_index):
