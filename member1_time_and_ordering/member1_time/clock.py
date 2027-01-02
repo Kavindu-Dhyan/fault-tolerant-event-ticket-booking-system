@@ -1,63 +1,67 @@
 """
-Clock implementation for Member 1: Time and Ordering.
+Member 1: Time and Ordering (Lamport clock + Berkeley sync).
 """
-
+import statistics
+import threading
 import time
+
+OUTLIER_LIMIT = 1.0  # seconds: clocks further than this from the median are ignored
 
 
 class Clock:
-    """Provides physical and logical clock functionality."""
-
-    def __init__(self, skew=0.0):
-        self.skew = skew
+    def __init__(self):
+        self.lock = threading.Lock()
         self.lamport = 0
-        self.offset = 0.0
+        self.skew = 0.0       # injected clock error
+        self.offset = 0.0     # Berkeley correction
+        self.sync_on = True
+        self.sync_rounds = 0
 
+    # ---------------- Part 1: physical clock ----------------
     def physical(self):
-        """Return the physical time, including intentional clock skew."""
+        """This node's own wall clock, including any injected skew."""
         return time.time() + self.skew
 
     def synced(self):
-        """Return the current synchronised physical time."""
-        return self.physical() + self.offset
+        """Wall clock after the Berkeley correction."""
+        if self.sync_on:
+            return self.physical() + self.offset
+        return self.physical()
 
+    # ---------------- Part 2: Lamport clock ----------------
     def tick(self):
-        """Increment the Lamport clock for a local event."""
-        self.lamport += 1
-        return self.lamport
+        """Call before sending a message or creating a booking."""
+        with self.lock:
+            self.lamport += 1
+            return self.lamport
 
-    def update(self, received_time):
-        """Update the Lamport clock after receiving a remote event."""
-        self.lamport = max(self.lamport, received_time) + 1
-        return self.lamport
+    def update(self, received):
+        """Call when a message arrives with a Lamport time."""
+        if received is None:
+            return
+        with self.lock:
+            self.lamport = max(self.lamport, received) + 1
 
-    def berkeley_sync(self, node_times):
-        """Calculate clock corrections using the Berkeley algorithm."""
-        if not valid_times:
-            return self.offset
+    # ---------------- Part 3: Berkeley sync (leader only) ----------------
+    def berkeley_sync(self, network, peers):
+        # How far ahead of the leader each node's clock is
+        diffs = {"me": 0.0}
+        for peer in peers:
+            sent = self.physical()
+            reply = network.get(peer, "/clock")
+            received = self.physical()
+            if reply:
+                round_trip = received - sent
+                diffs[peer] = reply["time"] + round_trip / 2 - received
 
-        if not node_times:
-            return 0.0
+        # Average the clocks that are close to the median
+        median = statistics.median(diffs.values())
+        good = [d for d in diffs.values() if abs(d - median) <= OUTLIER_LIMIT]
+        average = sum(good) / len(good)
 
-        # Calculate the median time
-        sorted_times = sorted(node_times)
-        middle = len(sorted_times) // 2
-
-        if len(sorted_times) % 2 == 0:
-            median = (sorted_times[middle - 1] + sorted_times[middle]) / 2
-        else:
-            median = sorted_times[middle]
-
-        # Ignore clocks more than 1 second from the median
-        valid_times = [
-            t for t in node_times
-            if abs(t - median) <= 1.0
-        ]
-
-        # Calculate the average of valid clocks
-        average = sum(valid_times) / len(valid_times)
-
-        # Calculate and apply the correction
-        self.offset += average - self.physical()
-
-        return self.offset
+        # Correct this node, then tell the others
+        self.offset = average
+        for peer, d in diffs.items():
+            if peer != "me":
+                network.post(peer, "/clock/adjust", {"offset": average - d})
+        self.sync_rounds += 1
